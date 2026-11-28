@@ -1,10 +1,15 @@
 name: Vendor Restock
 
 on:
-  # Runs once a day. The script decides which vendors are due.
-  # 14:17 UTC = 8:17am Chicago time (9:17am during daylight saving).
+  # Restocks happen at 8:00am Chicago time (restock_time in vendors.yaml).
+  # GitHub's schedule is in UTC and often starts late, so two runs are queued
+  # ahead of time and the script waits for 8:00 before rolling:
+  #   12:50 UTC = 7:50am CDT (summer) / 6:50am CST (winter)
+  #   13:50 UTC = 8:50am CDT          / 7:50am CST
+  # Whichever run reaches 8:00 first rolls; the other sees it's done and skips.
   schedule:
-    - cron: "17 14 * * *"
+    - cron: "50 12 * * *"
+    - cron: "50 13 * * *"
 
   # Lets you run it by hand from the Actions tab.
   workflow_dispatch:
@@ -34,6 +39,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}   # latest state.json, not the one at queue time
 
       - uses: actions/setup-python@v5
         with:
@@ -53,6 +60,7 @@ jobs:
           if [ -n "$VENDOR" ]; then ARGS+=(--vendor "$VENDOR"); fi
           if [ "$FORCE" = "true" ]; then ARGS+=(--force); fi
           if [ "$DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
+          if [ "${{ github.event_name }}" = "schedule" ]; then ARGS+=(--wait); fi
           python roll_vendors.py "${ARGS[@]}"
 
       - name: Save state
@@ -63,5 +71,6 @@ jobs:
             git config user.email "vendor-restock-bot@users.noreply.github.com"
             git add state.json
             git commit -m "Update vendor restock state"
+            git pull --rebase --autostash
             git push
           fi

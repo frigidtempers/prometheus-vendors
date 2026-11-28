@@ -9,29 +9,61 @@
 #   reset_day:    weekly: a weekday name (monday ... sunday)
 #                 monthly: a day of the month (1-31; 31 means "last day")
 #   webhook_secret: the name of the GitHub secret holding this channel's
-#                 webhook URL (see SETUP.md)
+#                 webhook URL (repo Settings > Secrets and variables > Actions)
 #   thread_id:    only needed if the vendor is a post in a Forum channel.
 #                 Right-click the post > Copy Link; the last number is the ID.
 #   image_url:    must be a permanent link. Discord attachment links expire,
 #                 so put the picture in this repo's images/ folder and use its
-#                 raw GitHub link (see SETUP.md).
+#                 raw GitHub link.
 #   budget:       a number ("10000"), a dice roll ("2D6*1000+1D1000"),
 #                 or any text ("CAN NOT BUY"). Leave blank to hide it.
 #
-# Each section has:
-#   title:   the italic heading (Armor, Weapons, ...)
-#   count:   how many items to pick from the pool (dice allowed: "1D3+3")
-#   always:  items that are always in stock (optional)
-#   pool:    items that might be in stock
-#     weight: how likely compared to the others (default 1; 2 = twice as
-#             likely, 0.5 = half as likely)
-#     qty:    how many are in stock (default 1; dice allowed: "1D3")
+# ---------------------------------------------------------------------
+#  STOCK: the Central Supply Catalogue's Availability rules (p.4-6)
+# ---------------------------------------------------------------------
+# Every vendor has a market: block saying where it is and how well connected
+# the seller is. Sections then use one of three modes:
+#
+#   mode: availability   A legal shop. Each restock, every pool item is checked:
+#     1. Is it legal here? An item with a category is not sold legally at or
+#        above its ban Law Level (Core Rulebook p.255):
+#          category 1: Law 8   2: Law 6   3: Law 4   4: Law 3   5: Law 1   P: never
+#        (banned_at: on an item overrides this, e.g. lasers are banned at Law 2)
+#     2. Is it hard to find? Category 3+, military, specialised, above the world
+#        TL, or costing roll_over_price or more: it must pass an Average (8+)
+#        check: 2D + dealer's broker + world DMs + item DMs. Anything else is
+#        simply in stock.
+#     Then count: decides how many of the items found are shown (weight favours
+#     items when there are more finds than room).
+#
+#   mode: black_market   The CSC black market. Every item rolls:
+#     2D + dealer's streetwise + world DMs + Law Level DM + category DM + item DMs, 8+
+#       Law Level: 0: +2   1-3: +1   4-6: +0   7-9: -1   10+: -2
+#       Category:  1: +4   2: +2   3: +0   4: -2   5: -4   P: -6
+#     Price = CSC price x category multiplier (1: x2  2: x3  3: x5  4: x10
+#     5: x20  P: x20) x the market's price_multiplier.
+#
+#   (no mode)            The old way: count items picked from the pool by weight.
+#
+# Item DMs: military: true -2 | specialised: true -1 | fiat: -3 to +3 (Referee's
+# fiat) | TL above the world: 1-2 above -1, 3-4 -2, 5-9 -3, 10+ -5.
+# World DMs come from the world: block below (starport, population, trade codes).
+# A check that misses by 1 or 2 still finds a seller, at double or triple price,
+# marked "scarce" (premium: false in the market turns this off).
 #
 # Dice: "2D" or "2D6" = two six-sided dice, "1D3" = 1 to 3, "1D100", etc.
 # You can add, subtract and multiply: "2D6*1000+1D1000".
 # =====================================================================
 
 timezone: America/Chicago
+restock_time: "08:00"     # local time each vendor restocks on its reset day
+
+# Prometheus, for the Availability table. Items above this TL are harder to find.
+world:
+  tl: 10
+  starport: ""            # A or B: +1, X: -4, anything else: no DM
+  population: ""          # 1-2: -2, 3-5: -1, 9: +1, 10+: +2, blank: no DM
+  trade_codes: []         # Hi/Ht/In/Ri: +2, Lt/Na/Ni/Po: -2
 
 vendors:
 
@@ -55,42 +87,53 @@ vendors:
     notes: >-
       Restocks Monthly, and any time an item is purchased here an average luck
       check must be made to see if it has Proto or Retrotech Quirks.
+    market:
+      law_level: 1        # out past Oakbridge, nobody enforces much
+      broker: 1           # Jack's own connections (DM)
+      other_dm: 0
+      roll_over_price: 1000
+      premium: true
     budget: "10000"
     budget_label: "Monthly Purchasing Budget"
     sections:
       - title: Armor
+        mode: availability
         count: "1D2+1"
         pool:
-          - { name: "Lightweight Poly Carapace" }
-          - { name: "HEV Suit (TL9)" }
-          - { name: "Combat Armor (TL10)", weight: 0.5 }
-          - { name: "Flak Jacket", weight: 2 }
-          - { name: "Mesh", weight: 2 }
-          - { name: "Cloth", weight: 2 }
-          - { name: "Ablat" }
-          - { name: "Reflec", weight: 0.5 }
-          - { name: "Ballistic Vest", weight: 2 }
-          - { name: "Vacc Suit" }
+          - { name: "Lightweight Poly Carapace", tl: 11, price: 15000, category: 3 }
+          - { name: "HEV Suit (TL9)",            tl: 9,  price: 24000, category: 2 }
+          - { name: "Combat Armor (TL10)",       tl: 10, price: 96000, category: 4, military: true, banned_at: 2, weight: 0.5 }
+          - { name: "Flak Jacket",               tl: 8,  price: 300,   category: 3, banned_at: 3, weight: 2 }
+          - { name: "Mesh",                      tl: 6,  price: 150,   category: 2, banned_at: 5, weight: 2 }
+          - { name: "Cloth",                     tl: 7,  price: 250,   category: 3, weight: 2 }
+          - { name: "Ablat",                     tl: 9,  price: 75 }
+          - { name: "Reflec",                    tl: 10, price: 1500,  category: 3, weight: 0.5 }
+          - { name: "Ballistic Vest",            tl: 8,  price: 500,   category: 2, weight: 2 }
+          - { name: "Vacc Suit",                 tl: 8,  price: 12000 }
       - title: Weapons
+        mode: availability
         count: "1D3+3"
         pool:
-          - { name: "Static Maul" }
-          - { name: "Chaindrive Sword" }
-          - { name: "Monoblade", weight: 0.5 }
-          - { name: "Stunstick", weight: 2 }
-          - { name: "Gauss Pistol", weight: 0.5 }
-          - { name: "Gauss Assault Gun", weight: 0.5 }
-          - { name: "Cartridge Laser Carbine" }
-          - { name: "Laser Pistol" }
-          - { name: "Autopistol", weight: 2 }
-          - { name: "Revolver", weight: 2 }
-          - { name: "Snub Pistol", weight: 2 }
-          - { name: "Shotgun", weight: 2 }
-          - { name: "Assault Rifle" }
-          - { name: "Autorifle" }
-          - { name: "Accelerator Rifle", weight: 0.5 }
+          - { name: "Static Maul",             tl: 11, price: 650,  category: 1 }
+          - { name: "Chaindrive Sword",        tl: 10, price: 500,  category: 1 }
+          - { name: "Monoblade",               tl: 12, price: 2500, category: 1, weight: 0.5 }
+          - { name: "Stunstick",               tl: 8,  price: 300,  category: 1, weight: 2 }
+          - { name: "Gauss Pistol",            tl: 13, price: 500,  category: 4, weight: 0.5 }
+          - { name: "Gauss Assault Gun",       tl: 12, price: 1300, category: 4, weight: 0.5 }
+          - { name: "Cartridge Laser Carbine", tl: 10, price: 2500, category: 3, banned_at: 2 }
+          - { name: "Laser Pistol",            tl: 9,  price: 2000, category: 3, banned_at: 2 }
+          - { name: "Autopistol",              tl: 5,  price: 200,  category: 2, weight: 2 }
+          - { name: "Revolver",                tl: 4,  price: 150,  category: 2, weight: 2 }
+          - { name: "Snub Pistol",             tl: 8,  price: 150,  category: 2, weight: 2 }
+          - { name: "Shotgun",                 tl: 4,  price: 200,  category: 2, banned_at: 7, weight: 2 }
+          - { name: "Assault Rifle",           tl: 7,  price: 500,  category: 3 }
+          - { name: "Autorifle",               tl: 6,  price: 750,  category: 3 }
+          - { name: "Accelerator Rifle",       tl: 9,  price: 900,  category: 2, weight: 0.5 }
 
   # -------------------------------------------------------------------
+  # Ravenfort is a guarded city (Law Level 6), so everything here comes off the
+  # black market. Its extra 50% markup is the price_multiplier; Ravenfort's
+  # faction reputation reward waives it.
   ravenfort_black_market:
     name: "Ravenfort Black Market"
     enabled: true
@@ -110,52 +153,62 @@ vendors:
       might need to acquire. Whatever one needs, the market provides.
     notes: >-
       Restocks Monthly, and any time an item is purchased here an average Luck
-      check must be made to see if it has Proto or Retrotech Quirks. All Prices
-      are increased from the CSC by 50% due to their illicit nature.
+      check must be made to see if it has Proto or Retrotech Quirks. Prices
+      follow the CSC black market rules, plus Ravenfort's 50% markup for their
+      illicit nature.
+    market:
+      law_level: 6        # Ravenfort's guards keep a tight lid on weapons
+      streetwise: 2       # an established market with good contacts (DM)
+      other_dm: 0
+      price_multiplier: 1.5
+      premium: true
     budget: ""
     sections:
       - title: Weapons
+        mode: black_market
         count: "1D3+4"
         pool:
-          - { name: "Body Pistol", weight: 2 }
-          - { name: "Flechette Pistol", weight: 2 }
-          - { name: "Snub Pistol", weight: 2 }
-          - { name: "Gauss Pistol" }
-          - { name: "Gauss Assault Gun" }
-          - { name: "Gauss Rifle" }
-          - { name: "Laser Pistol" }
-          - { name: "Laser Carbine" }
-          - { name: "Laser Rifle" }
-          - { name: "Submachine Gun", weight: 2 }
-          - { name: "Grenade Launcher", weight: 0.5 }
-          - { name: "Rocket Launcher", weight: 0.25 }
-          - { name: "Stagger Laser", weight: 0.5 }
+          - { name: "Body Pistol",        tl: 8,  price: 500,   category: 2, weight: 2 }
+          - { name: "Flechette Pistol",   tl: 9,  price: 275,   category: 2, weight: 2 }
+          - { name: "Snub Pistol",        tl: 8,  price: 150,   category: 2, weight: 2 }
+          - { name: "Gauss Pistol",       tl: 13, price: 500,   category: 4 }
+          - { name: "Gauss Assault Gun",  tl: 12, price: 1300,  category: 4 }
+          - { name: "Gauss Rifle",        tl: 12, price: 1500,  category: 4, military: true }
+          - { name: "Laser Pistol",       tl: 9,  price: 2000,  category: 3 }
+          - { name: "Laser Carbine",      tl: 9,  price: 2500,  category: 3 }
+          - { name: "Laser Rifle",        tl: 9,  price: 3500,  category: 3 }
+          - { name: "Submachine Gun",     tl: 6,  price: 400,   category: 3, weight: 2 }
+          - { name: "Grenade Launcher",   tl: 7,  price: 400,   category: 4, military: true, weight: 0.5 }
+          - { name: "Rocket Launcher",    tl: 6,  price: 2000,  category: 4, military: true, weight: 0.25 }
+          - { name: "Stagger Laser Rifle", tl: 12, price: 10000, category: 4, military: true, weight: 0.5 }
       - title: Armor
+        mode: black_market
         count: "1D3+3"
         pool:
-          - { name: "Flak Jacket", weight: 2, qty: "1D2" }
-          - { name: "Mesh", weight: 2 }
-          - { name: "Jack", weight: 2 }
-          - { name: "Cloth", weight: 2 }
-          - { name: "Ablat" }
-          - { name: "Reflec" }
-          - { name: "Combat Armor" }
-          - { name: "Battle Dress (Basic TL13)", weight: 0.25 }
-          - { name: "Personal Energy Shield", weight: 0.5 }
+          - { name: "Flak Jacket",            tl: 8,  price: 300,    category: 3, weight: 2, qty: "1D2" }
+          - { name: "Mesh",                   tl: 6,  price: 150,    category: 2, weight: 2 }
+          - { name: "Jack",                   tl: 1,  price: 50,     category: 1, weight: 2 }
+          - { name: "Cloth",                  tl: 7,  price: 250,    category: 3, weight: 2 }
+          - { name: "Ablat",                  tl: 9,  price: 75,     category: 2 }
+          - { name: "Reflec",                 tl: 10, price: 1500,   category: 3 }
+          - { name: "Combat Armor",           tl: 10, price: 96000,  category: 4, military: true }
+          - { name: "Battle Dress (Basic TL13)", tl: 13, price: 200000, category: 5, military: true, weight: 0.25 }
+          - { name: "Personal Energy Shield", tl: 15, price: 320000, category: 4, specialised: true, weight: 0.5 }
       - title: Drugs
+        mode: black_market
         count: "1D3+3"
         pool:
-          - { name: "Combat Drug", qty: "1D3" }
-          - { name: "Fast Drug", qty: "1D3" }
-          - { name: "Slow Drug", qty: "1D3" }
-          - { name: "Adrenaliser", qty: "1D3" }
-          - { name: "G-Tolerance Drug", qty: "1D3" }
-          - { name: "Inhibitor Drug", qty: "1D2" }
-          - { name: "Titan Drug", qty: "1D2", weight: 0.5 }
-          - { name: "Anagathics", weight: 0.5 }
-          - { name: "Psychite", qty: "1D3", weight: 2 }
-          - { name: "Go-Juice", qty: "1D3" }
-          - { name: "Luciferium", weight: 0.25 }
+          - { name: "Combat Drug",      tl: 10, price: 1000,  category: 3, qty: "1D3" }
+          - { name: "Fast Drug",        tl: 10, price: 200,   category: 2, qty: "1D3" }
+          - { name: "Slow Drug",        tl: 11, price: 500,   category: 3, qty: "1D3" }
+          - { name: "Adrenaliser",      tl: 10, price: 150,   category: 2, qty: "1D3" }
+          - { name: "G-Tolerance Drug", tl: 9,  price: 100,   category: 1, qty: "1D3" }
+          - { name: "Inhibitor Drug",   tl: 9,  price: 500,   category: 2, qty: "1D2" }
+          - { name: "Titan Drug",       tl: 10,               category: 3, qty: "1D2", weight: 0.5 }
+          - { name: "Anagathics",       tl: 15, price: 20000, category: 4, specialised: true, weight: 0.5 }
+          - { name: "Psychite",         tl: 0,  price: 200,   category: 2, qty: "1D3", weight: 2 }
+          - { name: "Go-Juice",         tl: 0,  price: 750,   category: 3, qty: "1D3" }
+          - { name: "Luciferium",       tl: 0,                category: 4, weight: 0.25 }
 
   # -------------------------------------------------------------------
   mek_kanik_shop:
@@ -171,29 +224,37 @@ vendors:
     delete_previous: false
     header: "Mek-Kanik's Shop for all your mechanical needs. Restocks weekly."
     stock_label: "This Week's Stock:"
+    market:
+      law_level: 3        # Oakbridge
+      broker: 1
+      other_dm: 0
+      roll_over_price: 1000
+      premium: true
     budget: "10000"
     budget_label: "Monthly Purchasing Budget"
     footer: "Note: Can not buy weapons."
     sections:
       - title: Armor
+        mode: availability
         count: "1D2"
         pool:
-          - { name: "Diplo Vest" }
-          - { name: "Ablat" }
-          - { name: "Ballistic Vest" }
-          - { name: "Cloth" }
-          - { name: "Vacc Suit", weight: 0.5 }
+          - { name: "Diplo Vest",     tl: 10, price: 250,   category: 2 }
+          - { name: "Ablat",          tl: 9,  price: 75 }
+          - { name: "Ballistic Vest", tl: 8,  price: 500,   category: 2 }
+          - { name: "Cloth",          tl: 7,  price: 250,   category: 3 }
+          - { name: "Vacc Suit",      tl: 8,  price: 12000, weight: 0.5 }
       - title: Tools
+        mode: availability
         count: "1D3+1"
         pool:
-          - { name: "Mechanical Tool Set", weight: 2, qty: "1D3" }
-          - { name: "Electronics Tool Set", weight: 2 }
-          - { name: "Tool Laser" }
-          - { name: "Engineering Tool Set" }
-          - { name: "Metalwork Tool Set" }
-          - { name: "Carpentry Tool Set" }
-          - { name: "Excavation Tool Set", weight: 0.5 }
-          - { name: "Rescue Tool Set", weight: 0.5 }
+          - { name: "Mechanical Tool Set",  tl: 3,  price: 1000, weight: 2, qty: "1D3", always_available: true }
+          - { name: "Electronics Tool Set", tl: 7,  price: 2000, weight: 2 }
+          - { name: "Tool Laser",           tl: 12, price: 500 }
+          - { name: "Engineering Tool Set", tl: 8,  price: 500 }
+          - { name: "Metalwork Tool Set",   tl: 5,  price: 3000 }
+          - { name: "Carpentry Tool Set",   tl: 2,  price: 300 }
+          - { name: "Excavation Tool Set",  tl: 3,  price: 30,   weight: 0.5 }
+          - { name: "Rescue Tool Set",      tl: 7,  price: 2000, weight: 0.5 }
 
   # -------------------------------------------------------------------
   oakbridge_grocery:
@@ -211,6 +272,7 @@ vendors:
     budget: "CAN NOT BUY"
     budget_label: "Monthly Purchasing Budget"
     sections:
+      # Everyday camping gear: the CSC says no Availability roll is needed.
       - show_quantity: false
         always:
           - "Survival Meals (all TLs)"
@@ -232,19 +294,8 @@ vendors:
           - "Canteen"
           - "Backpacks (All TLs)"
           - "Goggles/Shades (TL 7)"
-          
+
   # -------------------------------------------------------------------
-  # Lowmarket uses the CSC Black Market rules instead of a fixed count.
-  # Every item in a black_market pool rolls for Availability each restock:
-  #   2D + streetwise + Law Level DM + Category DM + Availability DMs >= 8
-  # Category DMs:  1:+4  2:+2  3:+0  4:-2  5:-4  P (prohibited):-6
-  # Availability:  military: true  -2   |   specialised: true  -1
-  #                item TL above world_tl: 1-2 above -1, 3-4 -2, 5-9 -3, 10+ -5
-  #                fiat: any extra DM you want on one item (-3 to +3)
-  # Price = CSC price x category multiplier (1: x2, 2: x3, 3: x5, 4: x10,
-  # 5: x20, P: x20). If the roll misses by 1 or 2 the item is still offered,
-  # marked "scarce", at double or triple that price (set premium: false
-  # to turn this off).
   lowmarket:
     name: "Lowmarket"
     enabled: true
@@ -268,7 +319,6 @@ vendors:
       Retrotech Quirks.
     market:
       law_level: 0        # Lowmarket has no law to speak of (DM+2)
-      world_tl: 9         # the TL items are compared against
       streetwise: 0       # how well connected the sellers are (DM)
       other_dm: 0         # Referee's fiat for the whole market
       premium: true
@@ -327,3 +377,106 @@ vendors:
           - { name: "Neurotoxin Grenade",     tl: 9,  price: 250, category: P, qty: "1D2" }
           - { name: "Plasma Grenade",         tl: 16, price: 500, category: 5, military: true, qty: "1D2" }
 
+  # -------------------------------------------------------------------
+  # A legal gun shop: slug throwers, specialised ammunition and weapon
+  # attachments of TL10 and below (Central Supply Catalogue p.143-145, 174-179).
+  gun_shop_second_amendment:
+    name: "Gun Shop's Second Amendment"
+    enabled: true
+    reset: weekly
+    reset_day: monday
+    webhook_secret: GUN_SHOP_WEBHOOK
+    thread_id: ""          # fill in if this is a post in a Forum channel
+    username: "Second Amendment"
+    avatar_url: ""
+    image_url: ""
+    delete_previous: false
+    header: >-
+      A squat ferrocrete storefront with steel shutters and a hand-painted
+      sign: "Second Amendment - Guns, Rounds & Fittings." Racks of long guns
+      line the walls behind a scarred counter, and the owner will happily talk
+      calibres for as long as you'll listen.
+    notes: >-
+      Restocks Weekly. Everything here is sold legally at list price; anything
+      marked scarce was hard to come by this week. Specialised ammunition is
+      sold by the magazine, priced as a multiple of the weapon's normal
+      magazine cost.
+    stock_label: "This Week's Stock:"
+    market:
+      law_level: 2        # a frontier gun shop: lasers are banned, slug throwers aren't
+      broker: 2           # a specialist dealer with good suppliers (DM)
+      other_dm: 0
+      roll_over_price: 1000
+      premium: true
+    budget: ""
+    sections:
+      - title: Slug Throwers
+        mode: availability
+        count: "1D3+4"
+        pool:
+          - { name: "Antique Pistol",          tl: 2,  price: 100,  category: 1, weight: 0.5 }
+          - { name: "Assault Pistol",          tl: 6,  price: 250,  category: 3 }
+          - { name: "Autopistol",              tl: 5,  price: 200,  category: 2, weight: 2 }
+          - { name: "Body Pistol",             tl: 8,  price: 500,  category: 2, banned_at: 1 }
+          - { name: "Cartridge Pistol",        tl: 7,  price: 300,  category: 2 }
+          - { name: "Coach Pistol",            tl: 3,  price: 200,  category: 1, weight: 0.5 }
+          - { name: "Duck's Foot Pistol",      tl: 3,  price: 300,  category: 1, weight: 0.5 }
+          - { name: "Flechette Pistol",        tl: 9,  price: 275,  category: 2 }
+          - { name: "Heavy Revolver",          tl: 5,  price: 400,  category: 2 }
+          - { name: "Revolver",                tl: 4,  price: 150,  category: 2, weight: 2 }
+          - { name: "Shot Pistol",             tl: 5,  price: 60,   category: 2 }
+          - { name: "Snub Pistol",             tl: 8,  price: 150,  category: 2, weight: 2 }
+          - { name: "Universal Autopistol",    tl: 8,  price: 300,  category: 2, weight: 2 }
+          - { name: "Zip Gun",                 tl: 3,  price: 50,   category: 2, weight: 0.5 }
+          - { name: "Accelerator Rifle",       tl: 9,  price: 900,  category: 2 }
+          - { name: "Advanced Combat Rifle",   tl: 10, price: 1000, category: 4, military: true }
+          - { name: "Air Rifle",               tl: 4,  price: 350,  category: 1 }
+          - { name: "Antique Rifle",           tl: 2,  price: 150,  category: 1, weight: 0.5 }
+          - { name: "Assault Rifle",           tl: 7,  price: 500,  category: 3, weight: 2 }
+          - { name: "Assault Shotgun",         tl: 6,  price: 500,  category: 3 }
+          - { name: "Autorifle",               tl: 6,  price: 750,  category: 3 }
+          - { name: "Big Game Rifle",          tl: 5,  price: 1250, category: 2 }
+          - { name: "Flechette Submachine Gun", tl: 9, price: 500,  category: 3 }
+          - { name: "Heavy Advanced Combat Rifle", tl: 10, price: 2000, category: 4, military: true, weight: 0.5 }
+          - { name: "Rifle",                   tl: 5,  price: 200,  category: 2, weight: 2 }
+          - { name: "Sawed-off Shotgun",       tl: 4,  price: 200,  category: 2, banned_at: 5 }
+          - { name: "Shotgun",                 tl: 4,  price: 200,  category: 2, banned_at: 7, weight: 2 }
+          - { name: "Light Shotgun",           tl: 4,  price: 150,  category: 2, banned_at: 7 }
+          - { name: "Sniper Rifle",            tl: 8,  price: 700,  category: 3 }
+          - { name: "Spear Gun",               tl: 6,  price: 50,   category: 1, weight: 0.5 }
+          - { name: "Submachine Gun",          tl: 6,  price: 400,  category: 3 }
+      - title: Specialised Ammunition
+        mode: availability
+        count: "1D3+1"
+        pool:
+          - { name: "Armour Piercing (any slug thrower)",   tl: 4,  category: 3, qty: "1D3", price_text: "magazine cost x4", weight: 2 }
+          - { name: "APDS (rifles)",                        tl: 5,  category: 3, qty: "1D3", price_text: "magazine cost x5" }
+          - { name: "Baton (any slug thrower)",             tl: 5,  category: 3, qty: "1D3", price_text: "magazine cost x2", weight: 2 }
+          - { name: "Solid Shot (shotguns)",                tl: 5,  category: 3, qty: "1D3", price_text: "magazine cost x2", weight: 2 }
+          - { name: "Extended Range (pistols and rifles)",  tl: 7,  category: 3, qty: "1D3", price_text: "magazine cost x3" }
+          - { name: "Incendiary (any slug thrower)",        tl: 8,  category: 3, qty: "1D3", price_text: "magazine cost x3" }
+          - { name: "Guided (pistols and rifles)",          tl: 10, category: 3, qty: "1D2", price_text: "magazine cost x6", specialised: true }
+          - { name: "Directed Plasma (pistols and rifles)", tl: 6,  category: 4, qty: "1D2", price_text: "magazine cost x10", military: true, weight: 0.5 }
+      - title: Weapon Attachments
+        mode: availability
+        count: "1D3+2"
+        pool:
+          - { name: "Auxiliary Grenade Launcher",   tl: 7,  price: 200,  category: 4, military: true, banned_at: 1, weight: 0.5 }
+          - { name: "Bandolier",                    tl: 3,  price: 10 }
+          - { name: "Bayonet",                      tl: 2,  price: 20,   category: 1 }
+          - { name: "Chaindrive Bayonet",           tl: 9,  price: 1000, category: 1 }
+          - { name: "Bipod",                        tl: 4,  price: 50,   weight: 2 }
+          - { name: "FOF Safety",                   tl: 9,  price: 250 }
+          - { name: "Gyrostabiliser",               tl: 9,  price: 500 }
+          - { name: "Holographic Sights",           tl: 10, price: 2000 }
+          - { name: "Laser Sight (red dot)",        tl: 8,  price: 200,  weight: 2 }
+          - { name: "Laser Sight (UV dot)",         tl: 10, price: 200 }
+          - { name: "P-HUD",                        tl: 9,  price: 1500 }
+          - { name: "Scan Jammer",                  tl: 8,  price: 2500, category: 3 }
+          - { name: "Scope",                        tl: 5,  price: 50,   weight: 2 }
+          - { name: "Scope (electronic)",           tl: 7,  price: 50,   weight: 2 }
+          - { name: "Secure Weapon",                tl: 10, price: 250 }
+          - { name: "Shoulder Stock",               tl: 4,  price: 75,   weight: 2 }
+          - { name: "Shoulder Stock (telescoping)", tl: 9,  price: 500 }
+          - { name: "Suppressor",                   tl: 8,  price: 250,  category: 3 }
+          - { name: "X-Ray Outlining Aid (1m)",     tl: 9,  price: 300 }

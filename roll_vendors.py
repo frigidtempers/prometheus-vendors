@@ -87,12 +87,63 @@ def weighted_sample(pool, count):
     return chosen
 
 
-# ---------------------------------------------------------------- black market
-# Central Supply Catalogue (2023) p.4-6: Availability and the Black Market.
+# ---------------------------------------------------------------- availability
+# Central Supply Catalogue (Update 2023) p.4-6: Equipment Availability and the
+# Black Market. Traveller Core Rulebook p.255: Law Levels.
 
-CATEGORY = {  # category: (black market DM, price multiplier)
+CATEGORY = {  # category: (black market DM, black market price multiplier)
     "1": (4, 2), "2": (2, 3), "3": (0, 5), "4": (-2, 10), "5": (-4, 20), "P": (-6, 20),
 }
+
+# The lowest Law Level at which each category is no longer sold legally, read from
+# the Core Rulebook's Law Level table. Any item can override it with banned_at.
+#   1 (melee, stunners, archaic): bladed weapons and stunners go at Law 8
+#   2 (pistols, rifles, shotguns): all firearms but shotguns go at Law 6
+#   3 (automatic weapons, cloth armour, specialised ammunition): Law 4
+#   4 (military weapons, gauss, combat armour): Law 3
+#   5 (battle dress, plasma and fusion): Law 1
+#   P (prohibited): never sold legally
+BANNED_AT = {"1": 8, "2": 6, "3": 4, "4": 3, "5": 1, "P": 0}
+
+CONFIG = {}  # filled in by main(); holds the world block
+
+
+def world_settings(market):
+    """The world block from the top of vendors.yaml, overridden by the vendor's market."""
+    w = dict(CONFIG.get("world", {}) or {})
+    for key in ("tl", "starport", "population", "trade_codes"):
+        if key in market:
+            w[key] = market[key]
+    if "world_tl" in market:
+        w["tl"] = market["world_tl"]
+    return w
+
+
+def world_dm(w):
+    """Availability table: starport, trade code and population DMs."""
+    dm = 0
+    port = str(w.get("starport", "")).upper()
+    if port in ("A", "B"):
+        dm += 1
+    elif port == "X":
+        dm -= 4
+    codes = {str(c).capitalize() for c in (w.get("trade_codes") or [])}
+    if codes & {"Hi", "Ht", "In", "Ri"}:
+        dm += 2
+    if codes & {"Lt", "Na", "Ni", "Po"}:
+        dm -= 2
+    pop = w.get("population")
+    if pop not in (None, ""):
+        pop = int(pop)
+        if 1 <= pop <= 2:
+            dm -= 2
+        elif 3 <= pop <= 5:
+            dm -= 1
+        elif pop == 9:
+            dm += 1
+        elif pop >= 10:
+            dm += 2
+    return dm
 
 
 def law_dm(law):
@@ -124,58 +175,138 @@ def tl_dm(item_tl, world_tl):
     return -5
 
 
-def availability(item, market):
-    """Return (in_stock, price_multiplier_for_premium) for one item.
-    2D + dealer Streetwise + Law Level DM + category DM + availability DMs
-    must reach 8. A roll that misses by 1 or 2 is still offered, but only
-    at double or triple price (the CSC's "willing to pay double/triple" DMs)."""
-    cat = str(item.get("category", "3")).upper()
-    cat_dm = CATEGORY[cat][0]
-    dm = (int(market.get("streetwise", 2)) + law_dm(market.get("law_level", 0))
-          + cat_dm + tl_dm(item.get("tl", 0), market.get("world_tl", 8))
-          + int(market.get("other_dm", 0)) + int(item.get("fiat", 0)))
+def item_dm(item, w):
+    dm = tl_dm(item.get("tl", 0), w.get("tl", 10)) + int(item.get("fiat", 0))
     if item.get("military"):
         dm -= 2
     if item.get("specialised"):
         dm -= 1
-    total = roll("2D") + dm
+    return dm
+
+
+def offer(total, market):
+    """An Average (8+) check. Missing by 1 or 2 still finds a seller, but only at
+    double or triple price (the CSC's "willing to pay double/triple" DMs)."""
     if total >= 8:
         return True, 1
-    if total == 7 and market.get("premium", True):
+    if market.get("premium", True) and total == 7:
         return True, 2
-    if total == 6 and market.get("premium", True):
+    if market.get("premium", True) and total == 6:
         return True, 3
     return False, 0
 
 
-def roll_black_market(section, market):
-    lines = []
+def is_legal(item, law):
+    cat = item.get("category")
+    if cat in (None, ""):
+        return True
+    banned = item.get("banned_at", BANNED_AT[str(cat).upper()])
+    return int(law) < int(banned)
+
+
+def needs_roll(item, w, market):
+    """The CSC rolls Availability only for unusual, dangerous or expensive items.
+    Here: anything with a category of 3 or worse, military or specialised, above
+    the world's TL, given a fiat DM, or costing at least roll_over_price."""
+    if item.get("always_available"):
+        return False
+    cat = str(item.get("category", "")).upper()
+    if cat in ("3", "4", "5", "P") or item.get("military") or item.get("specialised") or item.get("fiat"):
+        return True
+    if int(item.get("tl", 0)) > int(w.get("tl", 10)):
+        return True
+    price = item.get("price")
+    return price is not None and float(price) >= float(market.get("roll_over_price", 1000))
+
+
+def legal_availability(item, market):
+    """2D + dealer's Broker + world DMs + item DMs, 8+. Illegal items are never stocked."""
+    w = world_settings(market)
+    if not is_legal(item, market.get("law_level", 0)):
+        return False, 0
+    if not needs_roll(item, w, market):
+        return True, 1
+    total = (roll("2D") + int(market.get("broker", 1)) + world_dm(w) + item_dm(item, w)
+             + int(market.get("other_dm", 0)))
+    return offer(total, market)
+
+
+def black_market_availability(item, market):
+    """2D + dealer's Streetwise + world DMs + Law Level DM + category DM + item DMs, 8+."""
+    w = world_settings(market)
+    cat = str(item.get("category", "3")).upper()
+    total = (roll("2D") + int(market.get("streetwise", 2)) + world_dm(w)
+             + law_dm(market.get("law_level", 0)) + CATEGORY[cat][0] + item_dm(item, w)
+             + int(market.get("other_dm", 0)))
+    return offer(total, market)
+
+
+# kept for anything that still calls the old name
+def availability(item, market):
+    return black_market_availability(item, market)
+
+
+def price_text(item, premium, market, black_market):
+    """Returns (price, scarce note)."""
+    note = f" *(scarce: x{premium})*" if premium > 1 else ""
+    if item.get("price_text"):
+        text = str(item["price_text"])
+        m = re.search(r"x\s*(\d+(?:\.\d+)?)", text)
+        if m and premium > 1:   # "magazine cost x4" at triple price -> "magazine cost x12"
+            text = text[:m.start()] + f"x{float(m.group(1)) * premium:g}" + text[m.end():]
+        return text, note
+    if item.get("price") in (None, ""):
+        return "", note
+    mult = premium * float(market.get("price_multiplier", 1))
+    if black_market:
+        mult *= CATEGORY[str(item.get("category", "3")).upper()][1]
+    return f"{int(round(float(item['price']) * mult)):,}Cr", note
+
+
+def stock_line(item, premium, market, black_market, show_qty=True, show_price=True):
+    qty = max(1, roll(item.get("qty", 1)))
+    line = f"{item['name']} x{qty}" if show_qty else item["name"]
+    if show_price:
+        price, note = price_text(item, premium, market, black_market)
+        if price:
+            each = " each" if qty > 1 and show_qty and not item.get("price_text") else ""
+            line += f" - {price}{each}"
+        line += note
+    return line
+
+
+def roll_market_section(section, market, black_market):
+    """Roll every pool item for Availability, then show up to `count` of those found
+    (weights favour items when there are more finds than room)."""
     found = []
     for raw in section.get("pool", []) or []:
         item = dict(raw) if isinstance(raw, dict) else {"name": str(raw)}
-        ok, premium = availability(item, market)
+        check = black_market_availability if black_market else legal_availability
+        ok, premium = check(item, market)
         if ok:
-            found.append((item, premium))
-    limit = section.get("max")
-    if limit is not None and len(found) > int(limit):
-        found = random.sample(found, int(limit))
-    for item, premium in found:
-        qty = max(1, roll(item.get("qty", 1)))
-        line = f"{item['name']} x{qty}"
-        if item.get("price") is not None:
-            cat = str(item.get("category", "3")).upper()
-            mult = CATEGORY[cat][1] * premium * float(market.get("price_multiplier", 1))
-            price = int(round(float(item["price"]) * mult))
-            line += f" - {price:,}Cr" + (" each" if qty > 1 else "")
-            if premium > 1:
-                line += f" *(scarce: x{premium})*"
-        lines.append(line)
+            item["_premium"] = premium
+            found.append(item)
+    limit = section.get("count", section.get("max"))
+    if limit not in (None, ""):
+        found = weighted_sample(found, max(0, roll(limit)))
+    show_price = section.get("show_prices", market.get("show_prices", True))
+    show_qty = section.get("show_quantity", True)
+    always = [dict(i) if isinstance(i, dict) else {"name": str(i)} for i in section.get("always", []) or []]
+    lines = [stock_line(i, 1, market, black_market, show_qty, show_price) for i in always]
+    lines += [stock_line(i, i["_premium"], market, black_market, show_qty, show_price) for i in found]
     return lines
 
 
+def roll_black_market(section, market):
+    return roll_market_section(section, market, True)
+
+
 def roll_section(section, vendor=None):
+    market = (vendor or {}).get("market", {}) or {}
     if section.get("mode") == "black_market":
-        return roll_black_market(section, (vendor or {}).get("market", {}))
+        return roll_market_section(section, market, True)
+    if section.get("mode") == "availability":
+        return roll_market_section(section, market, False)
     lines = []
     always = section.get("always", []) or []
     pool = section.get("pool", []) or []
@@ -313,6 +444,21 @@ def post_vendor(vendor, messages, url, previous_ids):
 
 # ---------------------------------------------------------------- main
 
+def wait_for_restock_time(config, tz):
+    """GitHub's scheduler only speaks UTC and often starts late, so the workflow is
+    started a little before the restock time and waits here for it."""
+    import time
+    hh, mm = (int(x) for x in str(config.get("restock_time", "08:00")).split(":"))
+    now = dt.datetime.now(tz)
+    target = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    seconds = (target - now).total_seconds()
+    if 0 < seconds <= 3 * 3600:
+        print(f"Waiting {int(seconds // 60)} min for the {hh:02d}:{mm:02d} restock ({tz.key})")
+        time.sleep(seconds)
+    elif seconds > 3 * 3600:
+        sys.exit(f"Too early: it is {now:%H:%M} and the restock is at {hh:02d}:{mm:02d}")
+
+
 def load_json(path, default):
     try:
         with open(path) as f:
@@ -326,11 +472,16 @@ def main():
     ap.add_argument("--vendor", default="", help="vendor id, or 'all'. Blank = vendors due today")
     ap.add_argument("--force", action="store_true", help="roll even if already rolled today")
     ap.add_argument("--dry-run", action="store_true", help="print the stock instead of posting")
+    ap.add_argument("--wait", action="store_true",
+                    help="scheduled runs: if it is earlier than restock_time, wait for it first")
     args = ap.parse_args()
 
     with open(CONFIG_PATH) as f:
         config = yaml.safe_load(f)
+    CONFIG.update(config)
     tz = ZoneInfo(config.get("timezone", "UTC"))
+    if args.wait:
+        wait_for_restock_time(config, tz)
     today = dt.datetime.now(tz).date()
     state = load_json(STATE_PATH, {})
     secrets = json.loads(os.environ.get("SECRETS_JSON", "{}") or "{}")
