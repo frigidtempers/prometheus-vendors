@@ -1,32 +1,38 @@
 {
-  "jacks_shack": {
-    "last_rolled": "2026-11-08",
+  "gun_shop_second_amendment": {
+    "last_rolled": "2026-11-28",
     "message_ids": [
-      "1569029703673585715"
+      "1576387546454294649"
+    ]
+  },
+  "jacks_shack": {
+    "last_rolled": "2026-11-28",
+    "message_ids": [
+      "1576387541937029121"
     ]
   },
   "lowmarket": {
-    "last_rolled": "2026-11-10",
+    "last_rolled": "2026-11-28",
     "message_ids": [
-      "1569867561212969001"
+      "1576387544830972057"
     ]
   },
   "mek_kanik_shop": {
-    "last_rolled": "2026-11-23",
+    "last_rolled": "2026-11-28",
     "message_ids": [
-      "1574600195721789513"
+      "1576387543405043843"
     ]
   },
   "oakbridge_grocery": {
-    "last_rolled": "2026-11-08",
+    "last_rolled": "2026-11-28",
     "message_ids": [
-      "1569029709273104550"
+      "1576387544352817245"
     ]
   },
   "ravenfort_black_market": {
-    "last_rolled": "2026-11-08",
+    "last_rolled": "2026-11-28",
     "message_ids": [
-      "1569029704860573809"
+      "1576387542725562440"
     ]
   }
 }
